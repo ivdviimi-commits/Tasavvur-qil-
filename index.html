@@ -1,0 +1,1320 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>TASAVVUR QIL! — 2126</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap');
+
+  * {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+  }
+
+  :root {
+    --cyan: #6beaff;
+    --blue: #1b8cff;
+  }
+
+  html, body {
+    width: 100%;
+    height: 100%;
+    background: #02050b;
+    color: #eefaff;
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+    overflow: hidden;
+    user-select: none;
+  }
+
+  #stage-wrap {
+    position: relative;
+    width: 100vw;
+    height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: #02050b;
+  }
+
+  #cinema-frame {
+    position: relative;
+    width: min(100vw, 177.78vh);
+    height: min(100vh, 56.25vw);
+    max-width: 1920px;
+    max-height: 1080px;
+    background: #030712;
+    overflow: hidden;
+  }
+
+  #render-target,
+  #fallback-canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    display: block;
+  }
+
+  #fallback-canvas {
+    display: none;
+  }
+
+  .cinema-vignette {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    z-index: 3;
+    background: radial-gradient(circle at 50% 50%, transparent 56%, rgba(1, 4, 10, 0.72) 100%);
+  }
+
+  /* Ixcham subtitr (sukut bo'yicha yashirin, CC bosilganda ko'rinadi) */
+  .subtitle-bar {
+    position: absolute;
+    left: 50%;
+    bottom: 74px;
+    transform: translateX(-50%);
+    max-width: min(82%, 860px);
+    padding: 7px 18px;
+    border-radius: 8px;
+    background: rgba(3, 9, 18, 0.58);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    color: rgba(240, 250, 255, 0.94);
+    font-size: clamp(13px, 1.3vw, 18px);
+    font-weight: 500;
+    line-height: 1.4;
+    text-align: center;
+    pointer-events: none;
+    z-index: 6;
+    opacity: 0;
+    visibility: hidden;
+    transition: opacity 0.25s ease, bottom 0.25s ease;
+  }
+
+  .subtitle-bar.visible {
+    opacity: 1;
+    visibility: visible;
+  }
+
+  /* Xalaqit bermaydigan pastki boshqaruv paneli */
+  .dock {
+    position: absolute;
+    left: 50%;
+    bottom: 14px;
+    transform: translateX(-50%);
+    width: min(92%, 680px);
+    padding: 8px 12px;
+    border-radius: 12px;
+    background: rgba(4, 10, 20, 0.62);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border: 1px solid rgba(107, 234, 255, 0.18);
+    z-index: 10;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    opacity: 0.92;
+    transition: opacity 0.35s ease;
+  }
+
+  #cinema-frame.idle .dock {
+    opacity: 0.2;
+  }
+
+  #cinema-frame.idle .dock:hover,
+  #cinema-frame:hover .dock {
+    opacity: 0.95;
+  }
+
+  #cinema-frame.idle .subtitle-bar {
+    bottom: 62px;
+  }
+
+  .dock-controls {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .dock-left,
+  .dock-right {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  button,
+  .file-btn {
+    appearance: none;
+    border: 1px solid rgba(107, 234, 255, 0.28);
+    background: rgba(12, 30, 50, 0.75);
+    color: #eefaff;
+    font-family: 'Inter', sans-serif;
+    font-size: 11.5px;
+    font-weight: 500;
+    padding: 5px 10px;
+    border-radius: 7px;
+    cursor: pointer;
+    transition: background 0.18s ease, border-color 0.18s ease;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  button:hover,
+  .file-btn:hover {
+    background: rgba(24, 66, 106, 0.88);
+    border-color: rgba(107, 234, 255, 0.6);
+  }
+
+  button.active-toggle {
+    background: rgba(27, 140, 255, 0.35);
+    border-color: var(--cyan);
+  }
+
+  input[type="file"] {
+    display: none;
+  }
+
+  .clock {
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+    color: rgba(205, 240, 255, 0.85);
+    padding: 0 4px;
+  }
+
+  .scrubber {
+    width: 100%;
+    height: 4px;
+    border-radius: 999px;
+    background: rgba(107, 234, 255, 0.16);
+    overflow: hidden;
+    cursor: pointer;
+  }
+
+  .scrubber-bar {
+    height: 100%;
+    width: 0%;
+    background: linear-gradient(90deg, var(--blue), var(--cyan));
+  }
+</style>
+</head>
+<body>
+  <div id="stage-wrap">
+    <div id="cinema-frame">
+      <div id="render-target"></div>
+      <canvas id="fallback-canvas" width="1920" height="1080"></canvas>
+      <div class="cinema-vignette"></div>
+
+      <div class="subtitle-bar" id="subtitle-bar">1. 2126-yil va kelajak dunyosiga kirish.</div>
+
+      <div class="dock" id="dock">
+        <div class="dock-controls">
+          <div class="dock-left">
+            <button id="btn-play" type="button" title="Ijro etish">▶</button>
+            <button id="btn-pause" type="button" title="Pauza">⏸</button>
+            <button id="btn-restart" type="button" title="Qayta boshlash">↺</button>
+            <label class="file-btn" for="mp3-input" title="MP3 fayl yuklash">
+              MP3
+              <input type="file" id="mp3-input" accept="audio/mpeg,audio/mp3,audio/*" />
+            </label>
+          </div>
+          <div class="dock-right">
+            <button id="btn-cc" type="button" title="Subtitrni ko‘rsatish/yashirish">CC</button>
+            <span class="clock" id="clock">00:00 / 03:00</span>
+          </div>
+        </div>
+        <div class="scrubber" id="scrubber">
+          <div class="scrubber-bar" id="scrubber-bar"></div>
+        </div>
+      </div>
+
+      <audio id="voice-audio" preload="metadata"></audio>
+    </div>
+  </div>
+
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/"
+    }
+  }
+  </script>
+
+  <script type="module">
+    // 8 ta sahna matni va ketma-ketligi (o'zgartirilmaydi)
+    const SCENES = [
+      {
+        subtitle: "1. 2126-yil va kelajak dunyosiga kirish.",
+        startRatio: 0.000,
+        targetMode: "portal"
+      },
+      {
+        subtitle: "2. Futuristik shahar.",
+        startRatio: 0.125,
+        targetMode: "city"
+      },
+      {
+        subtitle: "3. Uchuvchi avtomobillar.",
+        startRatio: 0.250,
+        targetMode: "cars"
+      },
+      {
+        subtitle: "4. Robotlar va insonlar.",
+        startRatio: 0.375,
+        targetMode: "robots"
+      },
+      {
+        subtitle: "5. Kelajak maktablari.",
+        startRatio: 0.500,
+        targetMode: "school"
+      },
+      {
+        subtitle: "6. Oy, Mars va koinot.",
+        startRatio: 0.625,
+        targetMode: "space"
+      },
+      {
+        subtitle: "7. Insoniyat va texnologiyalar.",
+        startRatio: 0.750,
+        targetMode: "tech"
+      },
+      {
+        subtitle: "8. Kelajak haqidagi yakuniy murojaat.",
+        startRatio: 0.875,
+        targetMode: "outro"
+      }
+    ];
+
+    const DEFAULT_DURATION_SEC = 180;
+
+    const cinemaFrame = document.getElementById("cinema-frame");
+    const audioEl = document.getElementById("voice-audio");
+    const mp3Input = document.getElementById("mp3-input");
+    const btnPlay = document.getElementById("btn-play");
+    const btnPause = document.getElementById("btn-pause");
+    const btnRestart = document.getElementById("btn-restart");
+    const btnCc = document.getElementById("btn-cc");
+    const subtitleBar = document.getElementById("subtitle-bar");
+    const scrubber = document.getElementById("scrubber");
+    const scrubberBar = document.getElementById("scrubber-bar");
+    const clockEl = document.getElementById("clock");
+    const renderTarget = document.getElementById("render-target");
+    const fallbackCanvas = document.getElementById("fallback-canvas");
+
+    let hasCustomAudio = false;
+    let customAudioUrl = null;
+    let isPlaying = false;
+    let simTime = 0;
+    let lastPerfTime = performance.now();
+    let currentSceneIndex = -1;
+    let mouthEnergy = 0;
+    let subtitlesVisible = false;
+    let idleTimer = null;
+
+    let audioCtx = null;
+    let analyser = null;
+    let freqArray = null;
+    let mediaSourceCreated = false;
+
+    function bumpActivity() {
+      cinemaFrame.classList.remove("idle");
+      clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => {
+        if (isPlaying) cinemaFrame.classList.add("idle");
+      }, 2800);
+    }
+
+    ["mousemove", "mousedown", "touchstart", "keydown"].forEach((ev) => {
+      window.addEventListener(ev, bumpActivity, { passive: true });
+    });
+
+    function initAudioAnalyser() {
+      if (!hasCustomAudio || mediaSourceCreated) return;
+      try {
+        const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+        if (!AudioContextClass) return;
+        audioCtx = audioCtx || new AudioContextClass();
+        if (audioCtx.state === "suspended") {
+          audioCtx.resume().catch(() => {});
+        }
+        analyser = audioCtx.createAnalyser();
+        analyser.fftSize = 256;
+        const source = audioCtx.createMediaElementSource(audioEl);
+        source.connect(analyser);
+        analyser.connect(audioCtx.destination);
+        freqArray = new Uint8Array(analyser.frequencyBinCount);
+        mediaSourceCreated = true;
+      } catch (_) {}
+    }
+
+    function sampleMouthEnergy() {
+      if (hasCustomAudio && analyser && freqArray && isPlaying && !audioEl.paused) {
+        analyser.getByteFrequencyData(freqArray);
+        let sum = 0;
+        const bins = Math.min(48, freqArray.length);
+        for (let i = 0; i < bins; i++) sum += freqArray[i];
+        const target = Math.min(1, sum / bins / 95);
+        mouthEnergy += (target - mouthEnergy) * 0.35;
+      } else if (isPlaying) {
+        const pulse = 0.25 + 0.25 * Math.sin(simTime * 7.5) * Math.cos(simTime * 3.1);
+        mouthEnergy += (Math.max(0, pulse) - mouthEnergy) * 0.2;
+      } else {
+        mouthEnergy *= 0.75;
+      }
+      return mouthEnergy;
+    }
+
+    function formatClock(sec) {
+      const safe = Math.max(0, Math.floor(sec || 0));
+      const m = Math.floor(safe / 60);
+      const s = safe % 60;
+      return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+    }
+
+    function getActiveDuration() {
+      if (hasCustomAudio && Number.isFinite(audioEl.duration) && audioEl.duration > 0) {
+        return audioEl.duration;
+      }
+      return DEFAULT_DURATION_SEC;
+    }
+
+    function getCurrentTimeSec() {
+      return hasCustomAudio ? (audioEl.currentTime || 0) : simTime;
+    }
+
+    function setSceneUI(index) {
+      if (index === currentSceneIndex) return;
+      currentSceneIndex = index;
+      subtitleBar.textContent = SCENES[index].subtitle;
+    }
+
+    // =========================================================================
+    // THREE.JS 3D SCENE (HAR BIR OBYEKTNING O'Z JOYI VA KAMERA BORADIGAN NUQTASI BOR)
+    // =========================================================================
+    let useThree = false;
+    let threeState = null;
+
+    async function tryInitThreeJS() {
+      try {
+        const THREE = await import("three");
+        const { EffectComposer } = await import("three/addons/postprocessing/EffectComposer.js");
+        const { RenderPass } = await import("three/addons/postprocessing/RenderPass.js");
+        const { UnrealBloomPass } = await import("three/addons/postprocessing/UnrealBloomPass.js");
+
+        const width = 1920;
+        const height = 1080;
+
+        const renderer = new THREE.WebGLRenderer({
+          antialias: true,
+          powerPreference: "high-performance"
+        });
+        renderer.setSize(width, height, false);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        renderer.toneMappingExposure = 1.15;
+
+        renderTarget.innerHTML = "";
+        renderTarget.appendChild(renderer.domElement);
+
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x040b18);
+        const fog = new THREE.FogExp2(0x07182c, 0.0085);
+        scene.fog = fog;
+
+        const camera = new THREE.PerspectiveCamera(46, width / height, 0.2, 420);
+        camera.position.set(0, 8, 52);
+
+        const composer = new EffectComposer(renderer);
+        composer.addPass(new RenderPass(scene, camera));
+        composer.addPass(new UnrealBloomPass(new THREE.Vector2(width, height), 0.55, 0.6, 0.82));
+
+        scene.add(new THREE.HemisphereLight(0x7be8ff, 0x091322, 1.05));
+
+        const dirLight = new THREE.DirectionalLight(0xdff7ff, 2.2);
+        dirLight.position.set(28, 45, 24);
+        dirLight.castShadow = true;
+        dirLight.shadow.mapSize.set(2048, 2048);
+        const d = 55;
+        dirLight.shadow.camera.left = -d;
+        dirLight.shadow.camera.right = d;
+        dirLight.shadow.camera.top = d;
+        dirLight.shadow.camera.bottom = -d;
+        scene.add(dirLight);
+
+        const rimLight = new THREE.PointLight(0x28b8ff, 18, 70);
+        rimLight.position.set(-14, 9, 12);
+        scene.add(rimLight);
+
+        const warmAccentLight = new THREE.PointLight(0xffa64d, 12, 55);
+        warmAccentLight.position.set(16, 8, -8);
+        scene.add(warmAccentLight);
+
+        function createWindowTexture() {
+          const c = document.createElement("canvas");
+          c.width = 256;
+          c.height = 512;
+          const ctx = c.getContext("2d");
+          ctx.fillStyle = "#081728";
+          ctx.fillRect(0, 0, c.width, c.height);
+
+          for (let y = 12; y < c.height - 10; y += 16) {
+            for (let x = 10; x < c.width - 10; x += 22) {
+              const r = Math.random();
+              if (r > 0.36) {
+                const warm = Math.random() > 0.78;
+                ctx.fillStyle = warm
+                  ? `rgba(255, 204, 128, ${0.45 + Math.random() * 0.5})`
+                  : `rgba(125, 232, 255, ${0.35 + Math.random() * 0.6})`;
+                ctx.fillRect(x, y, 13, 8);
+              }
+            }
+          }
+          const tex = new THREE.CanvasTexture(c);
+          tex.wrapS = THREE.RepeatWrapping;
+          tex.wrapT = THREE.RepeatWrapping;
+          tex.repeat.set(2, 6);
+          return tex;
+        }
+
+        const winTex = createWindowTexture();
+
+        const ground = new THREE.Mesh(
+          new THREE.PlaneGeometry(320, 320),
+          new THREE.MeshStandardMaterial({ color: 0x060f1d, roughness: 0.42, metalness: 0.78 })
+        );
+        ground.rotation.x = -Math.PI / 2;
+        ground.receiveShadow = true;
+        scene.add(ground);
+
+        const laneMat = new THREE.MeshBasicMaterial({ color: 0x5be4ff });
+        for (let i = -2; i <= 2; i++) {
+          const strip = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.05, 220), laneMat);
+          strip.position.set(i * 4.5, 0.04, -30);
+          scene.add(strip);
+        }
+
+        const crownMat = new THREE.MeshStandardMaterial({
+          color: 0x9beeff,
+          emissive: new THREE.Color(0x38c8ff),
+          emissiveIntensity: 1.4,
+          roughness: 0.2,
+          metalness: 0.9
+        });
+
+        const accentMat = new THREE.MeshStandardMaterial({
+          color: 0x6beaff,
+          emissive: 0x29b8ff,
+          emissiveIntensity: 0.95
+        });
+
+        const thrusterMat = new THREE.MeshBasicMaterial({ color: 0x6beaff });
+
+        // 1. 2126 Kirish Arkasi / Darvozasi (x: 0, z: 22)
+        const portalGroup = new THREE.Group();
+        portalGroup.position.set(0, 0, 22);
+        const archMat = new THREE.MeshStandardMaterial({
+          color: 0x1c3d5e,
+          roughness: 0.25,
+          metalness: 0.88
+        });
+        const pillarL = new THREE.Mesh(new THREE.BoxGeometry(1.4, 14, 1.8), archMat);
+        pillarL.position.set(-7.5, 7, 0);
+        const pillarR = new THREE.Mesh(new THREE.BoxGeometry(1.4, 14, 1.8), archMat);
+        pillarR.position.set(7.5, 7, 0);
+        const topBeam = new THREE.Mesh(new THREE.BoxGeometry(16.8, 1.3, 2.2), archMat);
+        topBeam.position.set(0, 14.2, 0);
+        const portalRing = new THREE.Mesh(new THREE.TorusGeometry(4.2, 0.14, 12, 48), crownMat);
+        portalRing.position.set(0, 7.2, 0);
+        portalGroup.add(pillarL, pillarR, topBeam, portalRing);
+        scene.add(portalGroup);
+
+        // 2. Futuristik Shahar (x: -18, z: -24 atrofida baland osmono'par binolar)
+        const cityGroup = new THREE.Group();
+        const towerMat = new THREE.MeshStandardMaterial({
+          color: 0x152d46,
+          map: winTex,
+          emissiveMap: winTex,
+          emissive: new THREE.Color(0x52cfff),
+          emissiveIntensity: 0.65,
+          roughness: 0.25,
+          metalness: 0.85
+        });
+
+        const towers = [];
+        const gridCoords = [
+          [-28, -16], [-19, -24], [-10, -20], [10, -22], [19, -26], [28, -18],
+          [-34, -38], [-22, -44], [-12, -40], [0, -48], [12, -42], [22, -46], [34, -38],
+          [-30, 2], [30, 4]
+        ];
+
+        gridCoords.forEach(([x, z], idx) => {
+          const h = 18 + ((idx * 7) % 28);
+          const w = 4.4 + (idx % 3) * 1.4;
+          const dTower = 4.4 + ((idx + 1) % 3) * 1.3;
+
+          const tGroup = new THREE.Group();
+          const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, dTower), towerMat);
+          body.position.y = h / 2;
+          body.castShadow = true;
+          body.receiveShadow = true;
+          tGroup.add(body);
+
+          const ring = new THREE.Mesh(new THREE.TorusGeometry(w * 0.42, 0.12, 10, 28), crownMat);
+          ring.rotation.x = Math.PI / 2;
+          ring.position.y = h + 1.1;
+          tGroup.add(ring);
+
+          const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.16, 4.5, 8), crownMat);
+          spire.position.y = h + 2.2;
+          tGroup.add(spire);
+
+          tGroup.position.set(x, 0, z);
+          cityGroup.add(tGroup);
+          towers.push({ group: tGroup, phase: idx * 0.7 });
+        });
+        scene.add(cityGroup);
+
+        // 3. Uchuvchi avtomobillar yo'lagi (x: 12, y: 8..16, z: -8)
+        const carCorridorCenter = new THREE.Vector3(12, 10.5, -8);
+        const vehicles = [];
+        const carHullMat = new THREE.MeshStandardMaterial({ color: 0xd8f3ff, roughness: 0.2, metalness: 0.9 });
+        const carDarkMat = new THREE.MeshStandardMaterial({ color: 0x091a2d, roughness: 0.15, metalness: 0.85 });
+
+        function createFlyingCar(scale = 1, accentColor = 0x6beaff) {
+          const g = new THREE.Group();
+          const body = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.75, 1.7), carHullMat);
+          body.castShadow = true;
+          g.add(body);
+
+          const canopy = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.55, 1.35), carDarkMat);
+          canopy.position.set(0.1, 0.55, 0);
+          g.add(canopy);
+
+          const glowBar = new THREE.Mesh(
+            new THREE.BoxGeometry(3.95, 0.12, 0.25),
+            new THREE.MeshBasicMaterial({ color: accentColor })
+          );
+          glowBar.position.set(0, -0.1, 0.85);
+          g.add(glowBar);
+
+          const trail = new THREE.Mesh(
+            new THREE.BoxGeometry(6.8, 0.08, 0.95),
+            new THREE.MeshBasicMaterial({ color: accentColor, transparent: true, opacity: 0.38 })
+          );
+          trail.position.set(-5.0, -0.15, 0);
+          g.add(trail);
+
+          g.scale.setScalar(scale);
+          return g;
+        }
+
+        for (let i = 0; i < 6; i++) {
+          const car = createFlyingCar(0.9 + (i % 3) * 0.2, i % 2 === 0 ? 0x6beaff : 0xffb35c);
+          scene.add(car);
+          vehicles.push({
+            mesh: car,
+            speed: 9 + i * 2.1,
+            altitude: 8.5 + (i % 4) * 2.3,
+            radiusX: 11 + (i % 3) * 4,
+            radiusZ: 7 + (i % 2) * 4,
+            phase: i * 1.15
+          });
+        }
+
+        // 4. Robotlar va insonlar guruhi (x: 0, y: 0, z: 4)
+        const duoGroup = new THREE.Group();
+        duoGroup.position.set(0, 0, 4);
+
+        const humanGroup = new THREE.Group();
+        humanGroup.position.set(-2.1, 0, 0);
+
+        const suitMat = new THREE.MeshStandardMaterial({ color: 0x1b3754, roughness: 0.45, metalness: 0.45 });
+        const skinMat = new THREE.MeshStandardMaterial({ color: 0xe6b89c, roughness: 0.55, metalness: 0.05 });
+
+        const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.42, 1.05, 8, 16), suitMat);
+        torso.position.y = 1.65;
+        torso.castShadow = true;
+        humanGroup.add(torso);
+
+        const chestTrim = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.12, 0.52), accentMat);
+        chestTrim.position.set(0, 1.95, 0.18);
+        humanGroup.add(chestTrim);
+
+        const headPivot = new THREE.Group();
+        headPivot.position.set(0, 2.55, 0);
+        const headMesh = new THREE.Mesh(new THREE.SphereGeometry(0.32, 24, 24), skinMat);
+        headMesh.castShadow = true;
+        headPivot.add(headMesh);
+
+        const hairMesh = new THREE.Mesh(
+          new THREE.SphereGeometry(0.34, 24, 18, 0, Math.PI * 2, 0, Math.PI * 0.58),
+          new THREE.MeshStandardMaterial({ color: 0x141b24, roughness: 0.7 })
+        );
+        hairMesh.position.y = 0.03;
+        hairMesh.rotation.x = -0.15;
+        headPivot.add(hairMesh);
+
+        const humanMouth = new THREE.Mesh(
+          new THREE.BoxGeometry(0.14, 0.04, 0.05),
+          new THREE.MeshBasicMaterial({ color: 0x4a1c1c })
+        );
+        humanMouth.position.set(0, -0.12, 0.29);
+        headPivot.add(humanMouth);
+        humanGroup.add(headPivot);
+
+        const leftArmPivot = new THREE.Group();
+        leftArmPivot.position.set(-0.55, 2.1, 0);
+        const leftArm = new THREE.Mesh(new THREE.CapsuleGeometry(0.12, 0.75, 6, 12), suitMat);
+        leftArm.position.y = -0.38;
+        leftArm.castShadow = true;
+        leftArmPivot.add(leftArm);
+        humanGroup.add(leftArmPivot);
+
+        const rightArmPivot = new THREE.Group();
+        rightArmPivot.position.set(0.55, 2.1, 0);
+        const rightArm = new THREE.Mesh(new THREE.CapsuleGeometry(0.12, 0.75, 6, 12), suitMat);
+        rightArm.position.y = -0.38;
+        rightArm.castShadow = true;
+        rightArmPivot.add(rightArm);
+        humanGroup.add(rightArmPivot);
+
+        const leftLeg = new THREE.Mesh(new THREE.CapsuleGeometry(0.15, 0.85, 6, 12), suitMat);
+        leftLeg.position.set(-0.22, 0.55, 0);
+        leftLeg.castShadow = true;
+        const rightLeg = new THREE.Mesh(new THREE.CapsuleGeometry(0.15, 0.85, 6, 12), suitMat);
+        rightLeg.position.set(0.22, 0.55, 0);
+        rightLeg.castShadow = true;
+        humanGroup.add(leftLeg, rightLeg);
+
+        duoGroup.add(humanGroup);
+
+        // Asosiy Robot
+        const robotGroup = new THREE.Group();
+        robotGroup.position.set(2.1, 0, 0);
+
+        const chromeMat = new THREE.MeshStandardMaterial({ color: 0xd9eefb, roughness: 0.22, metalness: 0.92 });
+        const darkFrameMat = new THREE.MeshStandardMaterial({ color: 0x102236, roughness: 0.4, metalness: 0.8 });
+
+        const robotPelvis = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.45, 0.45, 16), darkFrameMat);
+        robotPelvis.position.y = 1.05;
+        robotGroup.add(robotPelvis);
+
+        const robotTorso = new THREE.Mesh(new THREE.CylinderGeometry(0.56, 0.44, 1.05, 20), chromeMat);
+        robotTorso.position.y = 1.72;
+        robotTorso.castShadow = true;
+        robotGroup.add(robotTorso);
+
+        const coreGlow = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.045, 10, 24), accentMat);
+        coreGlow.position.set(0, 1.82, 0.46);
+        robotGroup.add(coreGlow);
+
+        const robotHeadPivot = new THREE.Group();
+        robotHeadPivot.position.set(0, 2.52, 0);
+        const rHead = new THREE.Mesh(new THREE.SphereGeometry(0.36, 24, 20), chromeMat);
+        rHead.scale.set(1.08, 0.95, 1.0);
+        rHead.castShadow = true;
+        robotHeadPivot.add(rHead);
+
+        const visor = new THREE.Mesh(
+          new THREE.BoxGeometry(0.56, 0.18, 0.2),
+          new THREE.MeshBasicMaterial({ color: 0x06192b })
+        );
+        visor.position.set(0, 0.04, 0.28);
+        robotHeadPivot.add(visor);
+
+        const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.055, 12, 12), thrusterMat);
+        const eyeR = new THREE.Mesh(new THREE.SphereGeometry(0.055, 12, 12), thrusterMat);
+        eyeL.position.set(-0.14, 0.05, 0.37);
+        eyeR.position.set(0.14, 0.05, 0.37);
+        robotHeadPivot.add(eyeL, eyeR);
+
+        const robotMouthBar = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.04, 0.05), thrusterMat);
+        robotMouthBar.position.set(0, -0.04, 0.37);
+        robotHeadPivot.add(robotMouthBar);
+
+        const antStick = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.45, 8), chromeMat);
+        antStick.position.set(0, 0.52, 0);
+        const antTip = new THREE.Mesh(new THREE.SphereGeometry(0.06, 12, 12), thrusterMat);
+        antTip.position.set(0, 0.76, 0);
+        robotHeadPivot.add(antStick, antTip);
+        robotGroup.add(robotHeadPivot);
+
+        const robotArmL = new THREE.Group();
+        robotArmL.position.set(-0.68, 2.12, 0);
+        const rArmMeshL = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.08, 0.82, 12), chromeMat);
+        rArmMeshL.position.y = -0.38;
+        robotArmL.add(rArmMeshL);
+        robotGroup.add(robotArmL);
+
+        const robotArmR = new THREE.Group();
+        robotArmR.position.set(0.68, 2.12, 0);
+        const rArmMeshR = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.08, 0.82, 12), chromeMat);
+        rArmMeshR.position.y = -0.38;
+        robotArmR.add(rArmMeshR);
+        robotGroup.add(robotArmR);
+
+        const rLegL = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.1, 0.9, 12), chromeMat);
+        rLegL.position.set(-0.24, 0.48, 0);
+        const rLegR = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.1, 0.9, 12), chromeMat);
+        rLegR.position.set(0.24, 0.48, 0);
+        robotGroup.add(rLegL, rLegR);
+
+        duoGroup.add(robotGroup);
+
+        // Ikkinchi yordamchi robot (robotlar ko'p bo'lishi uchun)
+        const helperRobot = robotGroup.clone();
+        helperRobot.scale.setScalar(0.78);
+        helperRobot.position.set(4.3, 0, -1.2);
+        duoGroup.add(helperRobot);
+
+        scene.add(duoGroup);
+
+        // 5. Kelajak maktabi majmuasi (x: -16, y: 0, z: 6 — gologramma gumbaz va bilim ustunlari)
+        const schoolGroup = new THREE.Group();
+        schoolGroup.position.set(-16, 0, 6);
+
+        const schoolBase = new THREE.Mesh(
+          new THREE.CylinderGeometry(7.5, 8.4, 0.8, 32),
+          new THREE.MeshStandardMaterial({ color: 0x11273f, roughness: 0.35, metalness: 0.85 })
+        );
+        schoolBase.position.y = 0.4;
+        schoolGroup.add(schoolBase);
+
+        const holoDome = new THREE.Mesh(
+          new THREE.SphereGeometry(5.6, 32, 24, 0, Math.PI * 2, 0, Math.PI * 0.55),
+          new THREE.MeshStandardMaterial({
+            color: 0x6beaff,
+            emissive: 0x1890ff,
+            emissiveIntensity: 0.55,
+            transparent: true,
+            opacity: 0.28,
+            wireframe: false
+          })
+        );
+        holoDome.position.y = 0.8;
+        schoolGroup.add(holoDome);
+
+        const schoolRings = [];
+        for (let r = 0; r < 3; r++) {
+          const ring = new THREE.Mesh(
+            new THREE.TorusGeometry(2.2 + r * 1.1, 0.07, 10, 48),
+            r === 1
+              ? new THREE.MeshStandardMaterial({
+                  color: 0xffbe73,
+                  emissive: 0xff8c24,
+                  emissiveIntensity: 1.2
+                })
+              : crownMat
+          );
+          ring.position.set(0, 4.2, 0);
+          schoolGroup.add(ring);
+          schoolRings.push(ring);
+        }
+
+        for (let p = 0; p < 6; p++) {
+          const ang = (p / 6) * Math.PI * 2;
+          const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.35, 6.5, 0.35), archMat);
+          pillar.position.set(Math.cos(ang) * 6.5, 3.6, Math.sin(ang) * 6.5);
+          schoolGroup.add(pillar);
+        }
+        scene.add(schoolGroup);
+
+        // 6. Oy, Mars va koinot guruhi (x: 0, y: 24, z: -75)
+        const spaceGroup = new THREE.Group();
+        spaceGroup.position.set(0, 24, -75);
+
+        const starGeo = new THREE.BufferGeometry();
+        const starCount = 1800;
+        const starPos = new Float32Array(starCount * 3);
+        for (let i = 0; i < starCount * 3; i += 3) {
+          starPos[i] = (Math.random() - 0.5) * 220;
+          starPos[i + 1] = Math.random() * 110 + 4;
+          starPos[i + 2] = -25 - Math.random() * 130;
+        }
+        starGeo.setAttribute("position", new THREE.BufferAttribute(starPos, 3));
+        const stars = new THREE.Points(
+          starGeo,
+          new THREE.PointsMaterial({ color: 0xbef2ff, size: 0.65, transparent: true, opacity: 0.9 })
+        );
+        scene.add(stars);
+
+        const moonMesh = new THREE.Mesh(
+          new THREE.SphereGeometry(8.5, 36, 36),
+          new THREE.MeshStandardMaterial({ color: 0xdcebf7, roughness: 0.78, metalness: 0.1 })
+        );
+        moonMesh.position.set(-14, 2, 0);
+        spaceGroup.add(moonMesh);
+
+        const marsMesh = new THREE.Mesh(
+          new THREE.SphereGeometry(6.2, 32, 32),
+          new THREE.MeshStandardMaterial({
+            color: 0xd96b43,
+            emissive: 0x3b1206,
+            emissiveIntensity: 0.25,
+            roughness: 0.72,
+            metalness: 0.15
+          })
+        );
+        marsMesh.position.set(14, -1, -6);
+        spaceGroup.add(marsMesh);
+
+        const orbitRing = new THREE.Mesh(new THREE.TorusGeometry(12.5, 0.14, 12, 64), crownMat);
+        orbitRing.rotation.x = Math.PI * 0.36;
+        orbitRing.position.copy(marsMesh.position);
+        spaceGroup.add(orbitRing);
+        scene.add(spaceGroup);
+
+        // 7. Insoniyat va texnologiyalar energetik markazi (x: 16, y: 0, z: 8)
+        const techCoreGroup = new THREE.Group();
+        techCoreGroup.position.set(16, 4.8, 8);
+
+        const coreSphere = new THREE.Mesh(
+          new THREE.IcosahedronGeometry(1.9, 2),
+          new THREE.MeshStandardMaterial({
+            color: 0x8ef2ff,
+            emissive: 0x1ba6ff,
+            emissiveIntensity: 1.35,
+            wireframe: true
+          })
+        );
+        techCoreGroup.add(coreSphere);
+
+        const gyro1 = new THREE.Mesh(new THREE.TorusGeometry(2.9, 0.08, 12, 48), crownMat);
+        const gyro2 = new THREE.Mesh(
+          new THREE.TorusGeometry(3.7, 0.07, 12, 48),
+          new THREE.MeshStandardMaterial({
+            color: 0xffbe73,
+            emissive: 0xff8c24,
+            emissiveIntensity: 1.15
+          })
+        );
+        gyro2.rotation.y = Math.PI / 3;
+        techCoreGroup.add(gyro1, gyro2);
+        scene.add(techCoreGroup);
+
+        useThree = true;
+        threeState = {
+          scene,
+          camera,
+          composer,
+          fog,
+          towers,
+          vehicles,
+          carCorridorCenter,
+          portalGroup,
+          duoGroup,
+          humanGroup,
+          headPivot,
+          humanMouth,
+          leftArmPivot,
+          rightArmPivot,
+          leftLeg,
+          rightLeg,
+          robotGroup,
+          helperRobot,
+          robotHeadPivot,
+          robotMouthBar,
+          robotArmL,
+          robotArmR,
+          schoolGroup,
+          schoolRings,
+          spaceGroup,
+          moonMesh,
+          marsMesh,
+          orbitRing,
+          techCoreGroup,
+          coreSphere,
+          gyro1,
+          gyro2,
+          stars
+        };
+      } catch (_) {
+        useThree = false;
+        renderTarget.style.display = "none";
+        fallbackCanvas.style.display = "block";
+      }
+    }
+
+    function renderThreeFrame(t, sceneIndex, mouthVal) {
+      if (!useThree || !threeState) return;
+      const {
+        scene,
+        camera,
+        composer,
+        fog,
+        towers,
+        vehicles,
+        carCorridorCenter,
+        portalGroup,
+        duoGroup,
+        humanGroup,
+        headPivot,
+        humanMouth,
+        leftArmPivot,
+        rightArmPivot,
+        leftLeg,
+        rightLeg,
+        robotGroup,
+        helperRobot,
+        robotHeadPivot,
+        robotMouthBar,
+        robotArmL,
+        robotArmR,
+        schoolGroup,
+        schoolRings,
+        spaceGroup,
+        moonMesh,
+        marsMesh,
+        orbitRing,
+        techCoreGroup,
+        coreSphere,
+        gyro1,
+        gyro2,
+        stars
+      } = threeState;
+
+      const scenePalettes = [
+        { bg: 0x040b18, fog: 0x07182c, density: 0.0085 },
+        { bg: 0x051124, fog: 0x0b233d, density: 0.0080 },
+        { bg: 0x061428, fog: 0x0d2b47, density: 0.0075 },
+        { bg: 0x050e1d, fog: 0x091c33, density: 0.0085 },
+        { bg: 0x07162b, fog: 0x0e2f4d, density: 0.0080 },
+        { bg: 0x020510, fog: 0x040a1c, density: 0.0055 },
+        { bg: 0x061022, fog: 0x0c243d, density: 0.0080 },
+        { bg: 0x061226, fog: 0x0f2b49, density: 0.0075 }
+      ];
+      const pal = scenePalettes[sceneIndex] || scenePalettes[0];
+      scene.background.setHex(pal.bg);
+      fog.color.setHex(pal.fog);
+      fog.density += (pal.density - fog.density) * 0.06;
+
+      // Binolar harakati
+      towers.forEach((tw) => {
+        tw.group.position.y = Math.sin(t * 0.8 + tw.phase) * 0.14;
+      });
+
+      // Uchuvchi avtomobillar koridor atrofida uchadi
+      vehicles.forEach((v) => {
+        const angle = t * 0.22 * (v.speed / 12) + v.phase;
+        const nx = carCorridorCenter.x + Math.cos(angle) * v.radiusX;
+        const nz = carCorridorCenter.z + Math.sin(angle) * v.radiusZ;
+        const ny = v.altitude + Math.sin(t * 1.4 + v.phase) * 1.1;
+        const dx = -Math.sin(angle) * v.radiusX;
+        const dz = Math.cos(angle) * v.radiusZ;
+
+        v.mesh.position.set(nx, ny, nz);
+        v.mesh.rotation.y = Math.atan2(-dz, dx);
+        v.mesh.rotation.z = Math.sin(t * 1.2 + v.phase) * 0.08;
+      });
+
+      // Maktab halqalari harakati
+      schoolRings.forEach((rg, idx) => {
+        rg.rotation.x = t * (0.45 + idx * 0.15);
+        rg.rotation.y = t * (0.35 - idx * 0.1);
+      });
+
+      // Kosmos va sayyoralar
+      moonMesh.rotation.y = t * 0.08;
+      marsMesh.rotation.y = t * 0.12;
+      orbitRing.rotation.z = t * 0.15;
+      stars.rotation.y = t * 0.012;
+
+      // Texnologiya yadrosi
+      coreSphere.rotation.y = t * 0.7;
+      coreSphere.rotation.x = t * 0.4;
+      gyro1.rotation.x = t * 0.9;
+      gyro1.rotation.y = t * 0.6;
+      gyro2.rotation.y = -t * 0.75;
+
+      // Inson personaji animatsiyasi
+      const walkCycle = Math.sin(t * 2.6);
+      humanGroup.position.x = -2.1 + Math.sin(t * 0.45) * 0.45;
+      humanGroup.position.y = Math.abs(walkCycle) * 0.05;
+      leftLeg.rotation.x = walkCycle * 0.28;
+      rightLeg.rotation.x = -walkCycle * 0.28;
+      leftArmPivot.rotation.x = -walkCycle * 0.25 + Math.sin(t * 1.8) * 0.08;
+      rightArmPivot.rotation.x = walkCycle * 0.25 - 0.15;
+      headPivot.rotation.y = Math.sin(t * 0.9) * 0.22;
+      headPivot.rotation.x = Math.cos(t * 1.2) * 0.08;
+      humanMouth.scale.y = 0.6 + mouthVal * 4.5;
+
+      // Robotlar animatsiyasi
+      robotGroup.position.x = 2.1 + Math.cos(t * 0.45) * 0.45;
+      robotGroup.position.y = Math.sin(t * 2.2) * 0.08;
+      robotHeadPivot.rotation.y = -Math.sin(t * 1.1) * 0.28;
+      robotArmL.rotation.x = Math.sin(t * 2.4) * 0.35 - 0.2;
+      robotArmR.rotation.x = -Math.cos(t * 2.1) * 0.35 - 0.25;
+      robotMouthBar.scale.y = 0.7 + mouthVal * 4.2;
+      helperRobot.position.y = Math.sin(t * 2.5 + 1.1) * 0.1;
+
+      // Kamera bevosita joriy sahna obyektining oldiga boradi
+      const mode = SCENES[sceneIndex].targetMode;
+      let desiredPos = [0, 8, 52];
+      let desiredLook = [0, 7, 22];
+      let desiredFov = 46;
+
+      if (mode === "portal") {
+        desiredPos = [Math.sin(t * 0.35) * 2.5, 6.8 + Math.cos(t * 0.4) * 0.4, 34];
+        desiredLook = [0, 7.2, 22];
+        desiredFov = 45;
+      } else if (mode === "city") {
+        desiredPos = [-12 + Math.sin(t * 0.25) * 3, 14, -4];
+        desiredLook = [-19, 13, -26];
+        desiredFov = 48;
+      } else if (mode === "cars") {
+        desiredPos = [12 + Math.sin(t * 0.4) * 4, 12.5 + Math.cos(t * 0.35) * 1.2, 6];
+        desiredLook = [carCorridorCenter.x, carCorridorCenter.y, carCorridorCenter.z];
+        desiredFov = 48;
+      } else if (mode === "robots") {
+        // Robot va inson oldiga yaqin boradi
+        desiredPos = [1.4 + Math.sin(t * 0.45) * 0.9, 2.35 + Math.cos(t * 0.5) * 0.15, 9.2];
+        desiredLook = [1.4, 1.95, 4];
+        desiredFov = 41;
+      } else if (mode === "school") {
+        // Zamonaviy maktab (gologramma gumbaz va bilim ustunlari) oldiga boradi
+        desiredPos = [-16 + Math.sin(t * 0.35) * 2.5, 5.2 + Math.cos(t * 0.3) * 0.5, 16.5];
+        desiredLook = [-16, 4.2, 6];
+        desiredFov = 44;
+      } else if (mode === "space") {
+        // Oy, Mars va koinot oldiga boradi
+        desiredPos = [Math.sin(t * 0.25) * 3.5, 25.5 + Math.cos(t * 0.2) * 1.2, -52];
+        desiredLook = [0, 24, -75];
+        desiredFov = 47;
+      } else if (mode === "tech") {
+        // Texnologiya energetik yadrosi oldiga boradi
+        desiredPos = [16 + Math.sin(t * 0.35) * 2.2, 5.4, 16.5];
+        desiredLook = [16, 4.8, 8];
+        desiredFov = 44;
+      } else if (mode === "outro") {
+        desiredPos = [Math.sin(t * 0.2) * 3, 10, 48];
+        desiredLook = [0, 8, -10];
+        desiredFov = 46;
+      }
+
+      camera.fov += (desiredFov - camera.fov) * 0.06;
+      camera.updateProjectionMatrix();
+
+      camera.position.x += (desiredPos[0] - camera.position.x) * 0.055;
+      camera.position.y += (desiredPos[1] - camera.position.y) * 0.055;
+      camera.position.z += (desiredPos[2] - camera.position.z) * 0.055;
+
+      camera.lookAt(desiredLook[0], desiredLook[1], desiredLook[2]);
+
+      composer.render();
+    }
+
+    // =========================================================================
+    // 2D FALLBACK
+    // =========================================================================
+    const fCtx = fallbackCanvas.getContext("2d");
+
+    function renderFallbackFrame(t, sceneIndex, mouthVal) {
+      const w = fallbackCanvas.width;
+      const h = fallbackCanvas.height;
+
+      const grad = fCtx.createLinearGradient(0, 0, 0, h);
+      grad.addColorStop(0, sceneIndex === 5 ? "#020512" : "#041024");
+      grad.addColorStop(0.6, "#092342");
+      grad.addColorStop(1, "#030711");
+      fCtx.fillStyle = grad;
+      fCtx.fillRect(0, 0, w, h);
+
+      const zoom = sceneIndex === 3 || sceneIndex === 4 ? 1.25 : 1.0;
+      fCtx.save();
+      fCtx.translate(w / 2, h / 2);
+      fCtx.scale(zoom, zoom);
+      fCtx.translate(-w / 2, -h / 2);
+
+      for (let i = 0; i < 24; i++) {
+        const bx = ((i * 95 - t * 18) % (w + 160)) - 80;
+        const bh = 220 + ((i * 73) % 360);
+        const bw = 65 + (i % 3) * 22;
+        fCtx.fillStyle = "rgba(18, 46, 76, 0.85)";
+        fCtx.fillRect(bx, h * 0.76 - bh, bw, bh);
+      }
+
+      for (let c = 0; c < 4; c++) {
+        const cx = ((t * (140 + c * 45) + c * 480) % (w + 300)) - 150;
+        const cy = 220 + c * 95 + Math.sin(t * 2 + c) * 18;
+        fCtx.fillStyle = "#6beaff";
+        fCtx.fillRect(cx - 90, cy + 8, 90, 4);
+        fCtx.fillStyle = "#d9f4ff";
+        fCtx.beginPath();
+        fCtx.roundRect(cx, cy, 130, 28, 12);
+        fCtx.fill();
+      }
+
+      const hx = w * 0.38 + Math.sin(t * 0.8) * 20;
+      const hy = h * 0.78;
+      fCtx.fillStyle = "#e8f8ff";
+      fCtx.beginPath();
+      fCtx.arc(hx, hy - 155, 26, 0, Math.PI * 2);
+      fCtx.fill();
+      fCtx.fillRect(hx - 22, hy - 125, 44, 85);
+      fCtx.fillStyle = "#081828";
+      fCtx.fillRect(hx - 10, hy - 146, 20, 4 + mouthVal * 12);
+
+      const rx = w * 0.62 + Math.cos(t * 0.8) * 20;
+      fCtx.fillStyle = "#8ee9ff";
+      fCtx.beginPath();
+      fCtx.arc(rx, hy - 155, 28, 0, Math.PI * 2);
+      fCtx.fill();
+      fCtx.fillRect(rx - 26, hy - 124, 52, 84);
+      fCtx.fillStyle = "#03101d";
+      fCtx.fillRect(rx - 12, hy - 145, 24, 4 + mouthVal * 12);
+
+      fCtx.restore();
+    }
+
+    // =========================================================================
+    // TIMELINE & CONTROLS
+    // =========================================================================
+    function syncTimeline(now) {
+      const dt = Math.min(0.1, Math.max(0, (now - lastPerfTime) / 1000));
+      lastPerfTime = now;
+
+      const duration = getActiveDuration();
+
+      if (isPlaying) {
+        if (hasCustomAudio) {
+          if (audioEl.ended) {
+            isPlaying = false;
+            cinemaFrame.classList.remove("idle");
+          }
+        } else {
+          simTime += dt;
+          if (simTime >= duration) {
+            simTime = duration;
+            isPlaying = false;
+            cinemaFrame.classList.remove("idle");
+          }
+        }
+      }
+
+      const cur = getCurrentTimeSec();
+      const ratio = duration > 0 ? Math.min(1, Math.max(0, cur / duration)) : 0;
+
+      let idx = 0;
+      for (let i = 0; i < SCENES.length; i++) {
+        if (ratio >= SCENES[i].startRatio) idx = i;
+      }
+      setSceneUI(idx);
+
+      scrubberBar.style.width = `${(ratio * 100).toFixed(2)}%`;
+      clockEl.textContent = `${formatClock(cur)} / ${formatClock(duration)}`;
+
+      const mouthVal = sampleMouthEnergy();
+
+      if (useThree) {
+        renderThreeFrame(cur, idx, mouthVal);
+      } else {
+        renderFallbackFrame(cur, idx, mouthVal);
+      }
+
+      requestAnimationFrame(syncTimeline);
+    }
+
+    async function playMedia() {
+      initAudioAnalyser();
+      isPlaying = true;
+      bumpActivity();
+
+      if (hasCustomAudio) {
+        try {
+          await audioEl.play();
+        } catch (_) {
+          isPlaying = false;
+          cinemaFrame.classList.remove("idle");
+        }
+      }
+    }
+
+    function pauseMedia() {
+      isPlaying = false;
+      cinemaFrame.classList.remove("idle");
+      if (hasCustomAudio) {
+        audioEl.pause();
+      }
+    }
+
+    async function restartMedia() {
+      if (hasCustomAudio) {
+        audioEl.currentTime = 0;
+      } else {
+        simTime = 0;
+      }
+      setSceneUI(0);
+      scrubberBar.style.width = "0%";
+      await playMedia();
+    }
+
+    btnPlay.addEventListener("click", () => {
+      if (!isPlaying) playMedia();
+    });
+
+    btnPause.addEventListener("click", pauseMedia);
+    btnRestart.addEventListener("click", restartMedia);
+
+    btnCc.addEventListener("click", () => {
+      subtitlesVisible = !subtitlesVisible;
+      subtitleBar.classList.toggle("visible", subtitlesVisible);
+      btnCc.classList.toggle("active-toggle", subtitlesVisible);
+    });
+
+    scrubber.addEventListener("click", (e) => {
+      const rect = scrubber.getBoundingClientRect();
+      const pct = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+      const duration = getActiveDuration();
+      const targetSec = pct * duration;
+
+      if (hasCustomAudio) {
+        audioEl.currentTime = targetSec;
+      } else {
+        simTime = targetSec;
+      }
+      scrubberBar.style.width = `${(pct * 100).toFixed(2)}%`;
+      clockEl.textContent = `${formatClock(targetSec)} / ${formatClock(duration)}`;
+    });
+
+    mp3Input.addEventListener("change", (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+
+      pauseMedia();
+
+      if (customAudioUrl) {
+        URL.revokeObjectURL(customAudioUrl);
+      }
+      customAudioUrl = URL.createObjectURL(file);
+      hasCustomAudio = true;
+      audioEl.src = customAudioUrl;
+      audioEl.load();
+
+      simTime = 0;
+      setSceneUI(0);
+      scrubberBar.style.width = "0%";
+    });
+
+    audioEl.addEventListener("loadedmetadata", () => {
+      const dur = getActiveDuration();
+      clockEl.textContent = `00:00 / ${formatClock(dur)}`;
+    });
+
+    audioEl.addEventListener("ended", () => {
+      isPlaying = false;
+      cinemaFrame.classList.remove("idle");
+    });
+
+    setSceneUI(0);
+    await tryInitThreeJS();
+    requestAnimationFrame(syncTimeline);
+  </script>
+</body>
+</html>
